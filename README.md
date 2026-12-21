@@ -23,7 +23,6 @@ When a user starts a job, it sends it to the [worker-facing API](https://github.
 ### Prepare the development environment
 We use [uv](https://docs.astral.sh/uv/) for Python and dependency management.
 This setup should work:
- - `uv python install 3.15`
  - `uv sync`
 Afterwards, when you need a runtime package, use `uv add [--dev] <package>`.
 Development dependencies are defined in the `dev` dependency group and are installed by default.

@@ -1,6 +1,6 @@
 [project]
 name = "api"
-version = "0.3.1"
+version = "0.4.0"
 description = "User-facing API of DECODE OpenCloud."
 authors = [{ name = "Arthur Jaques", email = "arthur.jaques@hispeed.ch" }]
 readme = "README.md"
