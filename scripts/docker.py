@@ -1,5 +1,4 @@
 import os
-import re
 from pathlib import Path
 
 import docker
@@ -19,16 +18,6 @@ def _get_package_name() -> str:
     return pkg_name
 
 
-def _get_python_version() -> str:
-    with open("pyproject.toml", "r") as file:
-        pyproject_data = toml.load(file)
-    python_version = pyproject_data["project"]["requires-python"]
-    assert isinstance(python_version, str)
-    match = re.search(r"\d+\.\d+", python_version)
-    assert match is not None
-    return match.group(0)
-
-
 def _get_git_branch() -> str:
     return os.popen("git branch --show-current").read().strip()
 
@@ -44,7 +33,6 @@ def build() -> None:
         nocache=True,
         rm=True,
         pull=True,
-        buildargs={"PYTHON_VERSION": _get_python_version()},
     )
 
 

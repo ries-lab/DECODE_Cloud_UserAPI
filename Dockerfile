@@ -3,9 +3,7 @@
 #   - No caching/multi-stage build: the whole image is rebuilt every time
 # Done this way for easier mapping AWS AppRunner from GitHub source <-> Dockerfile
 
-ARG PYTHON_VERSION
-
-FROM python:${PYTHON_VERSION}-slim as builder
+FROM ghcr.io/astral-sh/uv:0.14.0-debian-slim AS builder
 
 WORKDIR /app
 
