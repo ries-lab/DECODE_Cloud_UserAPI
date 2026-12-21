@@ -1,7 +1,7 @@
 import abc
 import time
 
-import mailjet_rest  # type: ignore
+import mailjet_rest
 from fastapi import HTTPException
 from requests import Response
 

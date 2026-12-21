@@ -1,9 +1,10 @@
 import os
 import shutil
 from abc import ABC, abstractmethod
+from collections.abc import Generator
 from contextlib import nullcontext
 from io import BytesIO
-from typing import Any, Generator, cast
+from typing import Any, cast
 
 import pytest
 from moto import mock_aws
@@ -36,11 +37,11 @@ def data_file1_contents() -> str:
 class _TestFilesystem(ABC):
     @abstractmethod
     @pytest.fixture(scope="class")
-    def filesystem(self, *args: Any, **kwargs: Any) -> Generator[FileSystem, Any, None]:
+    def filesystem(self, *args: Any, **kwargs: Any) -> Generator[FileSystem, Any]:
         raise NotImplementedError
 
     @pytest.fixture(autouse=True)
-    def cleanup(self, filesystem: FileSystem) -> Generator[None, Any, None]:
+    def cleanup(self, filesystem: FileSystem) -> Generator[None, Any]:
         yield
         filesystem.delete("/")
 
@@ -77,11 +78,12 @@ class _TestFilesystem(ABC):
         filesystem: FileSystem,
         monkeypatch: pytest.MonkeyPatch,
         data_file1_name: str,
+        data_file1: None,
     ) -> None:
         monkeypatch.setattr(filesystem, "exists", lambda path: True)
         monkeypatch.setattr(filesystem, "isdir", lambda path: True)
-        with pytest.raises(Exception):
-            filesystem.rename(data_file1_name, "new_name")
+        with pytest.raises(IsADirectoryError):
+            filesystem.rename("data/test/", "new_name")
 
     def test_delete_idempotent(
         self,
@@ -118,7 +120,7 @@ class _TestFilesystem(ABC):
             FileInfo(
                 path=data_file1_name,
                 type=FileTypes.file,
-                size="{} Bytes".format(len(data_file1_contents)),
+                size=f"{len(data_file1_contents)} Bytes",
             )
             in files
         )
@@ -135,7 +137,7 @@ class _TestFilesystem(ABC):
         assert files[0] == FileInfo(
             path=data_file1_name,
             type=FileTypes.file,
-            size="{} Bytes".format(len(data_file1_contents)),
+            size=f"{len(data_file1_contents)} Bytes",
         )
 
     def test_get_file_info(
@@ -149,7 +151,7 @@ class _TestFilesystem(ABC):
         assert info == FileInfo(
             path=data_file1_name,
             type=FileTypes.file,
-            size="{} Bytes".format(len(data_file1_contents)),
+            size=f"{len(data_file1_contents)} Bytes",
         )
 
     def test_create_file(
@@ -162,7 +164,7 @@ class _TestFilesystem(ABC):
         assert filesystem.get_file_info(data_file1_name) == FileInfo(
             path=data_file1_name,
             type=FileTypes.file,
-            size="{} Bytes".format(len(data_file1_contents)),
+            size=f"{len(data_file1_contents)} Bytes",
         )
 
     def test_rename(
@@ -178,7 +180,7 @@ class _TestFilesystem(ABC):
         assert filesystem.get_file_info(data_file2_name) == FileInfo(
             path=data_file2_name,
             type=FileTypes.file,
-            size="{} Bytes".format(len(data_file1_contents)),
+            size=f"{len(data_file1_contents)} Bytes",
         )
         assert not filesystem.exists(data_file1_name)
 
@@ -234,7 +236,7 @@ class _TestFilesystem(ABC):
 
 class TestLocalFilesystem(_TestFilesystem):
     @pytest.fixture(scope="class")
-    def filesystem(self, base_dir: str) -> Generator[LocalFilesystem, Any, None]:
+    def filesystem(self, base_dir: str) -> Generator[LocalFilesystem, Any]:
         yield LocalFilesystem(base_dir)
         try:
             shutil.rmtree(base_dir)
@@ -264,7 +266,7 @@ class TestS3Filesystem(_TestFilesystem):
     @pytest.fixture(scope="class")
     def filesystem(
         self, base_dir: str, mock_aws_: bool, s3_testing_bucket: S3TestingBucket
-    ) -> Generator[S3Filesystem, Any, None]:
+    ) -> Generator[S3Filesystem, Any]:
         context_manager = mock_aws if mock_aws_ else nullcontext
         with context_manager():
             s3_testing_bucket.create()

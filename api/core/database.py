@@ -35,9 +35,9 @@ class Database:
                 engine.connect()
                 self._engine = engine
                 return engine  # Connection successful
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - database drivers expose varied connection errors
                 if retries >= 10:
-                    raise RuntimeError(f"Could not create engine: {str(e)}")
+                    raise RuntimeError(f"Could not create engine: {e!s}")
                 retries += 1
                 time.sleep(60)
 
@@ -92,13 +92,17 @@ class SqliteDatabase(Database):
         with tempfile.TemporaryDirectory() as temp_dir:
             tmp_backup_path = os.path.join(temp_dir, "backup.db")
             tmp_gzip_path = os.path.join(temp_dir, "backup.db.gz")
-            with sqlite3.connect(self.db_path) as source_conn:
-                with sqlite3.connect(tmp_backup_path) as backup_conn:
-                    source_conn.backup(backup_conn)
+            with (
+                sqlite3.connect(self.db_path) as source_conn,
+                sqlite3.connect(tmp_backup_path) as backup_conn,
+            ):
+                source_conn.backup(backup_conn)
 
-            with open(tmp_backup_path, "rb") as f_in:
-                with gzip.open(tmp_gzip_path, "wb") as f_out:
-                    f_out.writelines(f_in)
+            with (
+                open(tmp_backup_path, "rb") as f_in,
+                gzip.open(tmp_gzip_path, "wb") as f_out,
+            ):
+                f_out.writelines(f_in)
             self.s3_client.upload_file(tmp_gzip_path, self.s3_bucket, self.BACKUP_KEY)
             return True
 
@@ -118,9 +122,11 @@ class SqliteDatabase(Database):
             tmp_gzip_path = os.path.join(temp_dir, "backup.db.gz")
             tmp_backup_path = os.path.join(temp_dir, "backup.db")
             self.s3_client.download_file(self.s3_bucket, self.BACKUP_KEY, tmp_gzip_path)
-            with gzip.open(tmp_gzip_path, "rb") as f_in:
-                with open(tmp_backup_path, "wb") as f_out:
-                    f_out.write(f_in.read())
+            with (
+                gzip.open(tmp_gzip_path, "rb") as f_in,
+                open(tmp_backup_path, "wb") as f_out,
+            ):
+                f_out.write(f_in.read())
             os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
             os.rename(tmp_backup_path, self.db_path)
             return True

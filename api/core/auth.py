@@ -26,7 +26,7 @@ class UserGroupCognitoCurrentUser(CognitoCurrentUser):  # type: ignore
 
     async def call(self, http_auth: HTTPAuthorizationCredentials) -> Any:
         user_info = await super().call(http_auth)
-        if "users" not in (getattr(user_info, "cognito_groups") or []):
+        if "users" not in (user_info.cognito_groups or []):
             raise HTTPException(
                 status_code=403, detail="Not a member of the 'users' group"
             )

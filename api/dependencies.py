@@ -1,4 +1,5 @@
-from typing import Any, Callable, Generator
+from collections.abc import Callable, Generator
+from typing import Any
 
 import boto3
 import requests
@@ -44,7 +45,7 @@ async def db_dep() -> Database:
     return db
 
 
-def session_dep(db_dep: Database = Depends(db_dep)) -> Generator[Session, Any, None]:
+def session_dep(db_dep: Database = Depends(db_dep)) -> Generator[Session, Any]:
     """Get database session."""
     SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=db_dep.engine)
     db = SessionLocal()

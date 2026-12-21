@@ -1,7 +1,7 @@
 import asyncio
 import logging
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
 import dotenv
 
@@ -26,13 +26,13 @@ async def cron_backup_database(db: Database) -> None:
         try:
             if await asyncio.to_thread(db.backup):
                 logger.info("Backed up database.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - keep the backup loop alive
             logger.error(f"Database backup failed with {e}")
         await asyncio.sleep(settings.cron_backup_interval)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     db = await app.dependency_overrides.get(dependencies.db_dep, dependencies.db_dep)()
     assert isinstance(db, Database)
     db.create()

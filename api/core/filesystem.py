@@ -4,8 +4,9 @@ import os
 import re
 import shutil
 import zipfile
+from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Callable, Generator
+from typing import Any, BinaryIO
 
 import humanize
 from botocore.response import StreamingBody
@@ -33,7 +34,7 @@ class FileSystem(abc.ABC):
 
     def list_directory(
         self, path: str = "", dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         normalized_path = path if path.endswith("/") else path + "/"
         if not self.isdir(normalized_path):
             raise NotADirectoryError(path)
@@ -41,7 +42,7 @@ class FileSystem(abc.ABC):
 
     def _directory_contents(
         self, path: str, dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         raise NotImplementedError()
 
     def get_file_info(self, path: str) -> FileInfo:
@@ -97,9 +98,7 @@ class FileSystem(abc.ABC):
 
     def full_path(self, path: str) -> str:
         # For some reason, PurePosixPath returns the root path if one of the components has root path
-        full = str(
-            PurePosixPath(self.root_path, path[1:] if path.startswith("/") else path)
-        )
+        full = str(PurePosixPath(self.root_path, path.removeprefix("/")))
         return full if not path.endswith("/") else full + "/"
 
     def download(self, path: str) -> FileResponse | StreamingResponse:
@@ -119,7 +118,7 @@ class LocalFilesystem(FileSystem):
 
     def _directory_contents(
         self, path: str, dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         if not recursive:
             files = os.listdir(self.full_path(path))
         else:
@@ -240,7 +239,7 @@ class S3Filesystem(FileSystem):
 
     def _directory_contents(
         self, path: str, dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         full_path = self.full_path(path)
         paginator = self.s3_client.get_paginator("list_objects_v2")
         page_iterator = paginator.paginate(
@@ -261,10 +260,9 @@ class S3Filesystem(FileSystem):
                 if dirs:
                     yield FileInfo(path=dir_path, type=FileTypes.directory, size="")
                 if recursive:
-                    for ret in self._directory_contents(
+                    yield from self._directory_contents(
                         dir_path, dirs=dirs, recursive=recursive
-                    ):
-                        yield ret
+                    )
 
     def get_file_info(self, path: str) -> FileInfo:
         metadata = self.s3_client.head_object(
