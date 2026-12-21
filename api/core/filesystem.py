@@ -4,20 +4,18 @@ import os
 import re
 import shutil
 import zipfile
+from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Generator, cast
+from typing import Any, BinaryIO
 
-import boto3
 import humanize
-from botocore.client import Config
 from botocore.response import StreamingBody
-from botocore.utils import fix_s3_host
 from fastapi import Request
 from fastapi.responses import FileResponse, StreamingResponse
 from mypy_boto3_s3 import S3Client
 from mypy_boto3_s3.type_defs import ObjectIdentifierTypeDef
 
-from api import models, settings
+from api import models
 from api.schemas.file import FileHTTPRequest, FileInfo, FileTypes
 
 
@@ -36,7 +34,7 @@ class FileSystem(abc.ABC):
 
     def list_directory(
         self, path: str = "", dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         normalized_path = path if path.endswith("/") else path + "/"
         if not self.isdir(normalized_path):
             raise NotADirectoryError(path)
@@ -44,7 +42,7 @@ class FileSystem(abc.ABC):
 
     def _directory_contents(
         self, path: str, dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         raise NotImplementedError()
 
     def get_file_info(self, path: str) -> FileInfo:
@@ -100,9 +98,7 @@ class FileSystem(abc.ABC):
 
     def full_path(self, path: str) -> str:
         # For some reason, PurePosixPath returns the root path if one of the components has root path
-        full = str(
-            PurePosixPath(self.root_path, path[1:] if path.startswith("/") else path)
-        )
+        full = str(PurePosixPath(self.root_path, path.removeprefix("/")))
         return full if not path.endswith("/") else full + "/"
 
     def download(self, path: str) -> FileResponse | StreamingResponse:
@@ -122,7 +118,7 @@ class LocalFilesystem(FileSystem):
 
     def _directory_contents(
         self, path: str, dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         if not recursive:
             files = os.listdir(self.full_path(path))
         else:
@@ -243,7 +239,7 @@ class S3Filesystem(FileSystem):
 
     def _directory_contents(
         self, path: str, dirs: bool = True, recursive: bool = False
-    ) -> Generator[FileInfo, Any, None]:
+    ) -> Generator[FileInfo, Any]:
         full_path = self.full_path(path)
         paginator = self.s3_client.get_paginator("list_objects_v2")
         page_iterator = paginator.paginate(
@@ -264,10 +260,9 @@ class S3Filesystem(FileSystem):
                 if dirs:
                     yield FileInfo(path=dir_path, type=FileTypes.directory, size="")
                 if recursive:
-                    for ret in self._directory_contents(
+                    yield from self._directory_contents(
                         dir_path, dirs=dirs, recursive=recursive
-                    ):
-                        yield ret
+                    )
 
     def get_file_info(self, path: str) -> FileInfo:
         metadata = self.s3_client.head_object(
@@ -387,29 +382,36 @@ class S3Filesystem(FileSystem):
         )
 
 
-def get_filesystem_with_root(root_path: str) -> FileSystem:
+def get_filesystem_with_root(
+    root_path: str,
+    filesystem: str,
+    s3_bucket: str | None = None,
+    s3_client: S3Client | None = None,
+) -> FileSystem:
     """Get the filesystem to use."""
     predef_dirs = [e.value for e in models.UploadFileTypes] + [
         e.value for e in models.OutputEndpoints
     ]
-    if settings.filesystem == "s3":
-        s3_client = boto3.client(
-            "s3",
-            region_name=settings.s3_region,
-            endpoint_url=f"https://s3.{settings.s3_region}.amazonaws.com",
-            config=Config(signature_version="v4", s3={"addressing_style": "path"}),
-        )
-        # this and config=... required to avoid DNS problems with new buckets
-        s3_client.meta.events.unregister("before-sign.s3", fix_s3_host)
-        return S3Filesystem(
-            root_path, s3_client, cast(str, settings.s3_bucket), predef_dirs=predef_dirs
-        )
-    elif settings.filesystem == "local":
+    if filesystem == "s3":
+        assert s3_client is not None, "S3 client must be provided for S3 filesystem"
+        assert s3_bucket is not None, "S3 bucket must be provided for S3 filesystem"
+        return S3Filesystem(root_path, s3_client, s3_bucket, predef_dirs=predef_dirs)
+    elif filesystem == "local":
         return LocalFilesystem(root_path, predef_dirs=predef_dirs)
     else:
         raise ValueError("Invalid filesystem setting")
 
 
-def get_user_filesystem(user_id: str) -> FileSystem:
+def user_filesystem_getter(
+    user_data_root_path: str,
+    filesystem: str,
+    s3_bucket: str | None = None,
+    s3_client: S3Client | None = None,
+) -> Callable[[str], FileSystem]:
     """Get the filesystem to use for a user."""
-    return get_filesystem_with_root(str(Path(settings.user_data_root_path) / user_id))
+    return lambda user_id: get_filesystem_with_root(
+        str(Path(user_data_root_path) / user_id),
+        filesystem=filesystem,
+        s3_bucket=s3_bucket,
+        s3_client=s3_client,
+    )

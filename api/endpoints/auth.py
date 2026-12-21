@@ -4,13 +4,15 @@ They are turned off in non-development environments,
 as the authentication is handled by the Cognito service.
 """
 
+from collections.abc import Callable
+
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 
 from api.core.aws import calculate_secret_hash
-from api.core.filesystem import get_user_filesystem
+from api.core.filesystem import FileSystem
 from api.schemas.token import TokenResponse
 from api.schemas.user import User, UserGroups
 from api.schemas.common import ErrorResponse, MessageResponse
@@ -31,7 +33,9 @@ router = APIRouter()
     }
 )
 def register_user(
-    user: OAuth2PasswordRequestForm = Depends(), groups: list[UserGroups] | None = None
+    user: OAuth2PasswordRequestForm = Depends(),
+    filesystem_getter_dep: Callable[[str], FileSystem] = Depends(),
+    groups: list[UserGroups] | None = None,
 ) -> User:
     client = boto3.client("cognito-idp")
     try:
@@ -58,7 +62,7 @@ def register_user(
             Password=user.password,
             Permanent=True,
         )
-        filesystem = get_user_filesystem(response["User"]["Username"])
+        filesystem = filesystem_getter_dep(response["User"]["Username"])
         filesystem.init()
     except client.exceptions.ClientError as e:
         if e.response["Error"]["Code"] == "UsernameExistsException":
@@ -114,7 +118,7 @@ async def get_token(login: OAuth2PasswordRequestForm = Depends()) -> TokenRespon
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - translate provider-specific failures
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )
@@ -170,7 +174,7 @@ def get_login(user: OAuth2PasswordRequestForm = Depends()) -> JSONResponse:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - translate provider-specific failures
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )

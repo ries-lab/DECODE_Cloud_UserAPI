@@ -1,6 +1,8 @@
+import datetime
 import secrets
 import time
-from typing import Any, Generator
+from collections.abc import Generator
+from typing import Any
 from unittest.mock import MagicMock
 
 import boto3
@@ -13,19 +15,16 @@ from sqlalchemy import Engine, MetaData, create_engine
 from api.dependencies import enqueueing_function_dep
 from api.main import app
 
-
-@pytest.fixture(scope="module")
-def monkeypatch_module() -> Generator[pytest.MonkeyPatch, Any, None]:
-    with pytest.MonkeyPatch.context() as mp:
-        yield mp
+TEST_BUCKET_PREFIX = "decode-cloud-user-api-tests-"
+REGION_NAME: BucketLocationConstraintType = "eu-central-1"
 
 
-@pytest.fixture(autouse=True, scope="function")
-def enqueueing_func(monkeypatch_module: pytest.MonkeyPatch) -> MagicMock:
+@pytest.fixture(autouse=True)
+def enqueueing_func(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     mock_enqueueing_function = MagicMock()
-    monkeypatch_module.setitem(
+    monkeypatch.setitem(
         app.dependency_overrides,
-        enqueueing_function_dep,  # type: ignore
+        enqueueing_function_dep,
         lambda: mock_enqueueing_function,
     )
     return mock_enqueueing_function
@@ -34,20 +33,22 @@ def enqueueing_func(monkeypatch_module: pytest.MonkeyPatch) -> MagicMock:
 class RDSTestingInstance:
     def __init__(self, db_name: str):
         self.db_name = db_name
-        self.rds_client = boto3.client("rds", "eu-central-1")
-        self.ec2_client = boto3.client("ec2", "eu-central-1")
+
+    def create(self) -> None:
+        self.rds_client = boto3.client("rds", REGION_NAME)
+        self.ec2_client = boto3.client("ec2", REGION_NAME)
         self.add_ingress_rule()
         self.db_url = self.create_db_url()
-        self.delete_db_tables()
+        self.engine = self.get_engine()
+        self.cleanup()
 
-    @property
-    def engine(self) -> Engine:
+    def get_engine(self) -> Engine:
         for _ in range(5):
             try:
                 engine = create_engine(self.db_url)
                 engine.connect()
                 return engine
-            except Exception:
+            except Exception:  # noqa: BLE001 - retry all transient database failures
                 time.sleep(60)
         raise RuntimeError("Could not create engine.")
 
@@ -76,9 +77,22 @@ class RDSTestingInstance:
             if e.response["Error"]["Code"] == "InvalidPermission.Duplicate":
                 pass
             else:
-                raise e
+                raise
 
-    def delete_db_tables(self) -> None:
+    def remove_ingress_rules(self) -> None:
+        # cleans up earlier tests too (in case of failures)
+        security_groups = self.ec2_client.describe_security_groups(
+            GroupNames=[self.vpc_sg_rule_params["GroupName"]]
+        )
+        for sg in security_groups["SecurityGroups"]:
+            for rule in sg["IpPermissions"]:
+                if rule.get("FromPort") == 5432 and rule.get("ToPort") == 5432:
+                    self.ec2_client.revoke_security_group_ingress(
+                        GroupId=sg["GroupId"],
+                        IpPermissions=[rule],
+                    )
+
+    def cleanup(self) -> None:
         metadata = MetaData()
         engine = self.engine
         metadata.reflect(engine)
@@ -86,18 +100,21 @@ class RDSTestingInstance:
 
     def get_db_password(self) -> str:
         secret_name = "decode-cloud-tests-db-pwd"
-        sm_client = boto3.client("secretsmanager", "eu-central-1")
+        sm_client = boto3.client("secretsmanager", REGION_NAME)
         try:
-            return sm_client.get_secret_value(SecretId=secret_name)["SecretString"]
+            password = sm_client.get_secret_value(SecretId=secret_name)["SecretString"]
+            if not isinstance(password, str):
+                raise TypeError("SecretString must be a string")
+            return password
         except botocore.exceptions.ClientError as e:
             if e.response["Error"]["Code"] == "ResourceNotFoundException":
                 secret = secrets.token_urlsafe(32)
-                boto3.client("secretsmanager", "eu-central-1").create_secret(
+                boto3.client("secretsmanager", REGION_NAME).create_secret(
                     Name=secret_name, SecretString=secret
                 )
                 return secret
             else:
-                raise e
+                raise
 
     def create_db_url(self) -> str:
         user = "postgres"
@@ -113,12 +130,14 @@ class RDSTestingInstance:
                         DBName=self.db_name,
                         DBInstanceIdentifier=self.db_name,
                         AllocatedStorage=20,
-                        DBInstanceClass="db.t3.micro",
+                        DBInstanceClass="db.t4g.micro",
                         Engine="postgres",
                         MasterUsername=user,
                         MasterUserPassword=password,
                         DeletionProtection=False,
                         BackupRetentionPeriod=0,
+                        MultiAZ=False,
+                        EnablePerformanceInsights=False,
                     )
                     break
                 except self.rds_client.exceptions.DBInstanceAlreadyExistsFault:
@@ -135,22 +154,38 @@ class RDSTestingInstance:
         address = response["DBInstances"][0]["Endpoint"]["Address"]
         return f"postgresql://{user}:{password}@{address}:5432/{self.db_name}"
 
-    def cleanup(self) -> None:
-        self.delete_db_tables()
-        self.ec2_client.revoke_security_group_ingress(**self.vpc_sg_rule_params)
+    def delete(self) -> None:
+        # never used (AWS tests skipped)
+        if not hasattr(self, "rds_client"):
+            return
+        self.remove_ingress_rules()
+        self.rds_client.delete_db_instance(
+            DBInstanceIdentifier=self.db_name,
+            SkipFinalSnapshot=True,
+            DeleteAutomatedBackups=True,
+        )
 
 
 class S3TestingBucket:
-    def __init__(self, bucket_name: str):
-        self.bucket_name = bucket_name
-        self.region_name: BucketLocationConstraintType = "eu-central-1"
+    def __init__(self, bucket_name_suffix: str):
+        # S3 bucket names must be globally unique - avoid collisions by adding suffix
+        self.bucket_name = f"{TEST_BUCKET_PREFIX}-{bucket_name_suffix}"
+        self.region_name: BucketLocationConstraintType = REGION_NAME
+
+    def create(self) -> None:
         self.s3_client = boto3.client(
             "s3",
             region_name=self.region_name,
             # required for pre-signing URLs to work
             endpoint_url=f"https://s3.{self.region_name}.amazonaws.com",
         )
-        self.initialize_bucket()
+        exists = self.cleanup()
+        if not exists:
+            self.s3_client.create_bucket(
+                Bucket=self.bucket_name,
+                CreateBucketConfiguration={"LocationConstraint": self.region_name},
+            )
+            self.s3_client.get_waiter("bucket_exists").wait(Bucket=self.bucket_name)
 
     def cleanup(self) -> bool:
         """Returns True if bucket exists and all objects are deleted."""
@@ -169,11 +204,53 @@ class S3TestingBucket:
             s3_bucket.objects.all().delete()
         return True
 
-    def initialize_bucket(self) -> None:
+    def delete(self) -> None:
+        # never used (AWS tests skipped)
+        if not hasattr(self, "s3_client"):
+            return
         exists = self.cleanup()
-        if not exists:
-            self.s3_client.create_bucket(
-                Bucket=self.bucket_name,
-                CreateBucketConfiguration={"LocationConstraint": self.region_name},
-            )
-            self.s3_client.get_waiter("bucket_exists").wait(Bucket=self.bucket_name)
+        if exists:
+            self.s3_client.delete_bucket(Bucket=self.bucket_name)
+
+
+@pytest.fixture(scope="session")
+def rds_testing_instance() -> Generator[RDSTestingInstance, Any]:
+    # tests themselves must create the instance by calling instance.create();
+    # this way, if no test that needs the DB is run, no RDS instance is created
+    # instance.delete() only deletes the RDS instance if it was created
+    instance = RDSTestingInstance("decodecloudintegrationtestsworkerapi")
+    yield instance
+    instance.delete()
+
+
+@pytest.fixture(scope="session")
+def s3_testing_bucket() -> Generator[S3TestingBucket, Any]:
+    # tests themselves must create the bucket by calling bucket.create();
+    # this way, if no test that needs the bucket is run, no S3 bucket is created
+    # bucket.delete() only deletes the S3 bucket if it was created
+    bucket_suffix = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d%H%M%S")
+    bucket = S3TestingBucket(bucket_suffix)
+    yield bucket
+    bucket.delete()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cleanup_old_test_buckets(request: pytest.FixtureRequest) -> None:
+    """
+    Find and delete all S3 buckets with the test prefix.
+    This helps clean up buckets from previous test runs.
+    """
+    if not any(item.get_closest_marker("aws") for item in request.session.items):
+        return
+    s3_client = boto3.client("s3", region_name=REGION_NAME)
+    response = s3_client.list_buckets(Prefix=TEST_BUCKET_PREFIX)
+    for bucket in response["Buckets"]:
+        bucket_name = bucket["Name"]
+        s3 = boto3.resource("s3", region_name=REGION_NAME)
+        s3_bucket = s3.Bucket(bucket_name)
+        bucket_versioning = s3.BucketVersioning(bucket_name)
+        if bucket_versioning.status == "Enabled":
+            s3_bucket.object_versions.delete()
+        else:
+            s3_bucket.objects.all().delete()
+        s3_client.delete_bucket(Bucket=bucket_name)

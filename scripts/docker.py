@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import docker
@@ -13,7 +14,7 @@ def _get_client() -> docker.DockerClient:
 def _get_package_name() -> str:
     with open("pyproject.toml", "r") as file:
         pyproject_data = toml.load(file)
-    pkg_name = pyproject_data["tool"]["poetry"]["name"]
+    pkg_name = pyproject_data["project"]["name"]
     assert isinstance(pkg_name, str)
     return pkg_name
 
@@ -21,9 +22,11 @@ def _get_package_name() -> str:
 def _get_python_version() -> str:
     with open("pyproject.toml", "r") as file:
         pyproject_data = toml.load(file)
-    python_version = pyproject_data["tool"]["poetry"]["dependencies"]["python"]
+    python_version = pyproject_data["project"]["requires-python"]
     assert isinstance(python_version, str)
-    return python_version
+    match = re.search(r"\d+\.\d+", python_version)
+    assert match is not None
+    return match.group(0)
 
 
 def _get_git_branch() -> str:
@@ -87,5 +90,6 @@ def cleanup() -> None:
     stop()
     client = _get_client()
     for image in client.images.list(name=_get_package_name()):
+        assert image.id is not None
         client.images.remove(image.id, force=True)
     client.images.prune(filters={"dangling": True})

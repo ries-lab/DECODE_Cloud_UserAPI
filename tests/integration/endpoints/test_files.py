@@ -4,6 +4,8 @@ from io import BytesIO
 import requests
 from fastapi.testclient import TestClient
 
+from api.core.filesystem import FileSystem, LocalFilesystem
+
 ENDPOINT = "/files"
 
 
@@ -48,7 +50,7 @@ def test_get_files_nodir_happy(client: TestClient, data_files: dict[str, str]) -
     )
     assert response.status_code == 200
     assert len(response.json()) == 2
-    data_file1_name, data_file1_contents = list(data_files.items())[0]
+    data_file1_name, data_file1_contents = next(iter(data_files.items()))
     assert {
         "path": data_file1_name,
         "type": "file",
@@ -63,7 +65,7 @@ def test_get_files_subdir_happy(
     assert response.status_code == 200
     assert len(response.json()) == 3
     assert {"path": "config/test/", "type": "directory", "size": ""} in response.json()
-    config_file1_name, config_file1_contents = list(config_files.items())[0]
+    config_file1_name, config_file1_contents = next(iter(config_files.items()))
     assert {
         "path": config_file1_name,
         "type": "file",
@@ -120,8 +122,8 @@ def test_post_files_fail_not_config_or_data(client: TestClient) -> None:
 
 
 def test_put_files_happy(client: TestClient, data_files: dict[str, str]) -> None:
-    data_file1_name, data_file1_contents = list(data_files.items())[0]
-    data_file2_name, data_file2_contents = list(data_files.items())[1]
+    data_file1_name, data_file1_contents = next(iter(data_files.items()))
+    data_file2_name, _data_file2_contents = list(data_files.items())[1]
     response = client.put(
         f"{ENDPOINT}/{data_file1_name}", json={"path": data_file2_name}
     )
@@ -151,7 +153,7 @@ def test_put_files_fail_is_a_directory(client: TestClient) -> None:
 
 
 def test_delete_files_happy(client: TestClient, data_files: dict[str, str]) -> None:
-    data_file1_name = list(data_files.keys())[0]
+    data_file1_name = next(iter(data_files.keys()))
     response = client.delete(f"{ENDPOINT}/{data_file1_name}")
     assert response.status_code == 204
     response = client.get(f"{ENDPOINT}/?show_dirs=false")
@@ -160,28 +162,30 @@ def test_delete_files_happy(client: TestClient, data_files: dict[str, str]) -> N
 
 
 def test_download_file_happy(client: TestClient, data_files: dict[str, str]) -> None:
-    data_file1_name, data_file1_contents = list(data_files.items())[0]
+    data_file1_name, data_file1_contents = next(iter(data_files.items()))
     response = client.get(f"{ENDPOINT}/{data_file1_name}/download")
     assert response.status_code == 200
     assert response.content.decode("utf-8") == data_file1_contents
 
 
 def test_get_url_file_happy(
-    env: str, client: TestClient, data_files: dict[str, str]
+    base_filesystem: FileSystem, client: TestClient, data_files: dict[str, str]
 ) -> None:
-    data_file1_name, data_file1_contents = list(data_files.items())[0]
+    data_file1_name, data_file1_contents = next(iter(data_files.items()))
     response = client.get(f"{ENDPOINT}/{data_file1_name}/url")
     assert response.status_code == 200
     request_params = response.json()
     if "authorization" in request_params["headers"]:
         del request_params["headers"]["authorization"]
-    request_client = client if env == "local" else requests
+    request_client = (
+        client if isinstance(base_filesystem, LocalFilesystem) else requests
+    )
     response = request_client.request(**request_params)
     assert response.status_code == 200, response.text
     assert response.content.decode("utf-8") == data_file1_contents
 
 
-def test_post_url_file_happy(env: str, client: TestClient) -> None:
+def test_post_url_file_happy(base_filesystem: FileSystem, client: TestClient) -> None:
     data_file1_name = "data/test/data_file1.txt"
     data_file1_contents = "data file1 contents"
     response = client.post(f"{ENDPOINT}/{os.path.dirname(data_file1_name)}//url")
@@ -196,7 +200,9 @@ def test_post_url_file_happy(env: str, client: TestClient) -> None:
             "text/plain",
         )
     }
-    request_client = client if env == "local" else requests
+    request_client = (
+        client if isinstance(base_filesystem, LocalFilesystem) else requests
+    )
     request_client.request(**request_params, files=files)
     response = client.get(
         f"{ENDPOINT}//", params={"recursive": True, "show_dirs": False}
