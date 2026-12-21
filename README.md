@@ -21,18 +21,14 @@ When a user starts a job, it sends it to the [worker-facing API](https://github.
 ## Development guide
 
 ### Prepare the development environment
-We use [poetry](https://python-poetry.org/) for dependency tracking.
-See online guides on how to use it, but this setup should work:
- - `conda create -n "3-11-10" python=3.11.10`
- - `conda activate 3-11-10`
- - `pip install pipx`
- - `pipx install poetry`
- - `poetry env use /path/to/conda/env/bin/python`
- - `poetry install`
-Afterwards, when you need a new package, use `poetry add [--group dev] <package>` to add new dependencies.
-The `--group dev` option adds the dependency only for development (e.g., pre-commit hooks, pytest, ...).
+We use [uv](https://docs.astral.sh/uv/) for Python and dependency management.
+This setup should work:
+ - `uv python install 3.15`
+ - `uv sync`
+Afterwards, when you need a runtime package, use `uv add [--dev] <package>`.
+Development dependencies are defined in the `dev` dependency group and are installed by default.
 
-Install the pre-commit hooks: `pre-commit install`.
+Install the pre-commit hooks: `uv run pre-commit install`.
 These currently include ruff and mypy.
 
 ### Run locally
@@ -64,21 +60,21 @@ Copy the `.env.example` file to a `.env` file at the root of the directory and d
    - `EMAIL_SENDER_SECRET_KEY`: API key secret to use the email sender. Can also be the ARN of an AWS SecretsManager secret.
 
 #### Start the user-facing API
-`poetry run serve`
+`uv run serve`
 
 #### View the API documentation
 You can find it at `<API_URL>/docs` (if running locally, `<API_URL>=localhost:8000`).
 
 #### Docker
 Alternatively, you can build a Docker image.
-For this, run `poetry run docker-build`:
+For this, run `uv run docker-build`:
 This will create a Docker image named `api:<branch_name>`.  
-To run the Docker container, use `poetry run docker-serve`.  
-To stop and delete all containers for this package, use `poetry run docker-stop`.
-If you want to additionally remove all images for this package and prune dangling images, run `poetry run docker-cleanup`.
+To run the Docker container, use `uv run docker-serve`.
+To stop and delete all containers for this package, use `uv run docker-stop`.
+If you want to additionally remove all images for this package and prune dangling images, run `uv run docker-cleanup`.
 
 ### Tests
-Run them with `poetry run pytest`.
+Run them with `uv run pytest`.
 
 Note that tests marked with `aws` are skipped by default, to avoid the need for an AWS setup.
 They are however ran in the GitHub Action.

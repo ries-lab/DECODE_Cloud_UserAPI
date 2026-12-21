@@ -3,8 +3,8 @@ import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-import api.core.notifications as notifications
 import api.crud.job as job_crud
+from api.core import notifications
 from api.dependencies import email_sender_dep, session_dep, workerfacing_api_auth_dep
 from api.models import JobStates
 from api.schemas.job_update import JobUpdate
@@ -31,14 +31,14 @@ def update_job_status(
 
     # Update date_started when job is first pulled/started
     if update.status == JobStates.pulled and db_job.date_started is None:
-        db_job.date_started = datetime.datetime.now(datetime.timezone.utc)
+        db_job.date_started = datetime.datetime.now(datetime.UTC)
 
     # Update date_finished when job reaches a terminal state
     if (
         update.status in [JobStates.finished, JobStates.error]
         and db_job.date_finished is None
     ):
-        db_job.date_finished = datetime.datetime.now(datetime.timezone.utc)
+        db_job.date_finished = datetime.datetime.now(datetime.UTC)
 
     if update.runtime_details:
         db_job.runtime_details = (

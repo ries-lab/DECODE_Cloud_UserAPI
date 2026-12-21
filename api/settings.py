@@ -1,4 +1,5 @@
 import abc
+import datetime
 import json
 import os
 from typing import Any
@@ -86,7 +87,7 @@ class LocalConfig(CachedConfig):
         with open(self._config_path) as f:
             config = yaml.safe_load(f)
         if not isinstance(config, dict):
-            raise ValueError("Config file must be a dictionary")
+            raise TypeError("Config file must be a dictionary")
         return config
 
     def _read_last_modified(self) -> float:
@@ -108,13 +109,16 @@ class S3Config(CachedConfig):
             self._s3_client.get_object(Bucket=self._bucket, Key=self._key)["Body"]
         )
         if not isinstance(config, dict):
-            raise ValueError("Config file must be a dictionary")
+            raise TypeError("Config file must be a dictionary")
         return config
 
     def _read_last_modified(self) -> float:
-        return self._s3_client.head_object(Bucket=self._bucket, Key=self._key)[
+        last_modified = self._s3_client.head_object(Bucket=self._bucket, Key=self._key)[
             "LastModified"
-        ].timestamp()
+        ]
+        if not isinstance(last_modified, datetime.datetime):
+            raise TypeError("S3 object LastModified must be a datetime")
+        return last_modified.timestamp()
 
 
 application_config_file = os.environ.get("APPLICATION_CONFIG_FILE") or os.path.join(

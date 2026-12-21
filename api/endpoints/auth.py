@@ -4,7 +4,7 @@ They are turned off in non-development environments,
 as the authentication is handled by the Cognito service.
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -106,7 +106,7 @@ async def get_token(login: OAuth2PasswordRequestForm = Depends()) -> TokenRespon
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - translate provider-specific failures
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )
@@ -155,7 +155,7 @@ def get_login(user: OAuth2PasswordRequestForm = Depends()) -> JSONResponse:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - translate provider-specific failures
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )

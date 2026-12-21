@@ -1,7 +1,8 @@
 import datetime
 import secrets
 import time
-from typing import Any, Generator
+from collections.abc import Generator
+from typing import Any
 from unittest.mock import MagicMock
 
 import boto3
@@ -23,7 +24,7 @@ def enqueueing_func(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     mock_enqueueing_function = MagicMock()
     monkeypatch.setitem(
         app.dependency_overrides,
-        enqueueing_function_dep,  # type: ignore
+        enqueueing_function_dep,
         lambda: mock_enqueueing_function,
     )
     return mock_enqueueing_function
@@ -47,7 +48,7 @@ class RDSTestingInstance:
                 engine = create_engine(self.db_url)
                 engine.connect()
                 return engine
-            except Exception:
+            except Exception:  # noqa: BLE001 - retry all transient database failures
                 time.sleep(60)
         raise RuntimeError("Could not create engine.")
 
@@ -76,7 +77,7 @@ class RDSTestingInstance:
             if e.response["Error"]["Code"] == "InvalidPermission.Duplicate":
                 pass
             else:
-                raise e
+                raise
 
     def remove_ingress_rules(self) -> None:
         # cleans up earlier tests too (in case of failures)
@@ -88,7 +89,7 @@ class RDSTestingInstance:
                 if rule.get("FromPort") == 5432 and rule.get("ToPort") == 5432:
                     self.ec2_client.revoke_security_group_ingress(
                         GroupId=sg["GroupId"],
-                        IpPermissions=[rule],  # type: ignore
+                        IpPermissions=[rule],
                     )
 
     def cleanup(self) -> None:
@@ -101,7 +102,10 @@ class RDSTestingInstance:
         secret_name = "decode-cloud-tests-db-pwd"
         sm_client = boto3.client("secretsmanager", REGION_NAME)
         try:
-            return sm_client.get_secret_value(SecretId=secret_name)["SecretString"]
+            password = sm_client.get_secret_value(SecretId=secret_name)["SecretString"]
+            if not isinstance(password, str):
+                raise TypeError("SecretString must be a string")
+            return password
         except botocore.exceptions.ClientError as e:
             if e.response["Error"]["Code"] == "ResourceNotFoundException":
                 secret = secrets.token_urlsafe(32)
@@ -110,7 +114,7 @@ class RDSTestingInstance:
                 )
                 return secret
             else:
-                raise e
+                raise
 
     def create_db_url(self) -> str:
         user = "postgres"
@@ -210,7 +214,7 @@ class S3TestingBucket:
 
 
 @pytest.fixture(scope="session")
-def rds_testing_instance() -> Generator[RDSTestingInstance, Any, None]:
+def rds_testing_instance() -> Generator[RDSTestingInstance, Any]:
     # tests themselves must create the instance by calling instance.create();
     # this way, if no test that needs the DB is run, no RDS instance is created
     # instance.delete() only deletes the RDS instance if it was created
@@ -220,7 +224,7 @@ def rds_testing_instance() -> Generator[RDSTestingInstance, Any, None]:
 
 
 @pytest.fixture(scope="session")
-def s3_testing_bucket() -> Generator[S3TestingBucket, Any, None]:
+def s3_testing_bucket() -> Generator[S3TestingBucket, Any]:
     # tests themselves must create the bucket by calling bucket.create();
     # this way, if no test that needs the bucket is run, no S3 bucket is created
     # bucket.delete() only deletes the S3 bucket if it was created
@@ -230,13 +234,14 @@ def s3_testing_bucket() -> Generator[S3TestingBucket, Any, None]:
     bucket.delete()
 
 
-@pytest.mark.aws
 @pytest.fixture(scope="session", autouse=True)
-def cleanup_old_test_buckets() -> None:
+def cleanup_old_test_buckets(request: pytest.FixtureRequest) -> None:
     """
     Find and delete all S3 buckets with the test prefix.
     This helps clean up buckets from previous test runs.
     """
+    if not any(item.get_closest_marker("aws") for item in request.session.items):
+        return
     s3_client = boto3.client("s3", region_name=REGION_NAME)
     response = s3_client.list_buckets(Prefix=TEST_BUCKET_PREFIX)
     for bucket in response["Buckets"]:

@@ -1,6 +1,7 @@
 import shutil
+from collections.abc import Callable, Generator
 from io import BytesIO
-from typing import Any, Callable, Generator
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -132,12 +133,12 @@ def override_db_dep(
     db: Database,
     rds_testing_instance: RDSTestingInstance,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[None, None, None]:
+) -> Generator[None]:
     async def _override_db() -> Database:
         return db
 
     monkeypatch.setitem(
-        app.dependency_overrides,  # type: ignore
+        app.dependency_overrides,
         db_dep,
         _override_db,
     )
@@ -156,9 +157,9 @@ def override_user_filesystem_getter(
     s3_testing_bucket: S3TestingBucket,
     base_user_dir: str,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[None, None, None]:
+) -> Generator[None]:
     monkeypatch.setitem(
-        app.dependency_overrides,  # type: ignore
+        app.dependency_overrides,
         filesystem_getter_dep,
         lambda: filesystem_getter,
     )
@@ -175,8 +176,8 @@ def override_auth(
     monkeypatch: pytest.MonkeyPatch, test_username: str, test_user_email: str
 ) -> None:
     monkeypatch.setitem(
-        app.dependency_overrides,  # type: ignore
-        current_user_dep,
+        app.dependency_overrides,
+        cast(Callable[..., Any], current_user_dep),
         lambda: CognitoClaims(
             **{"cognito:username": test_username, "email": test_user_email}
         ),
@@ -188,8 +189,8 @@ def override_internal_api_key_secret(
     monkeypatch: pytest.MonkeyPatch, internal_api_key_secret: str
 ) -> None:
     monkeypatch.setitem(
-        app.dependency_overrides,  # type: ignore
-        workerfacing_api_auth_dep,
+        app.dependency_overrides,
+        cast(Callable[..., Any], workerfacing_api_auth_dep),
         APIKeyDependency(internal_api_key_secret),
     )
 
@@ -197,8 +198,8 @@ def override_internal_api_key_secret(
 @pytest.fixture(autouse=True)
 def override_email_sender(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(
-        app.dependency_overrides,  # type: ignore
-        email_sender_dep,
+        app.dependency_overrides,
+        cast(Callable[..., Any], email_sender_dep),
         lambda: notifications.DummyEmailSender(),
     )
 
@@ -284,7 +285,7 @@ def job_attrs() -> dict[str, Any]:
 
 
 @pytest.fixture
-def db_session(db: Database) -> Generator[Session, None, None]:
+def db_session(db: Database) -> Generator[Session]:
     with Session(db.engine) as session:
         yield session
 

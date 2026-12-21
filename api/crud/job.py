@@ -1,5 +1,5 @@
 import os
-from typing import Callable
+from collections.abc import Callable
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
@@ -24,7 +24,7 @@ def enqueue_job(
     handler_config = job_config["handler"]
 
     def prepare_files(root_in: str, root_out: str, fs: FileSystem) -> dict[str, str]:
-        root_in_dir = root_in + ("/" if not root_in[-1] == "/" else "")
+        root_in_dir = root_in + ("/" if root_in[-1] != "/" else "")
         out_files = {}
         if not fs.isdir(root_in_dir):
             in_files = [root_in]

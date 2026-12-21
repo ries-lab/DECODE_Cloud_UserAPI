@@ -18,7 +18,7 @@ def enqueuing_func(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     mock_enqueueing_function = MagicMock()
     monkeypatch.setitem(
         app.dependency_overrides,
-        enqueueing_function_dep,  # type: ignore
+        enqueueing_function_dep,
         lambda: mock_enqueueing_function,
     )
     return mock_enqueueing_function
